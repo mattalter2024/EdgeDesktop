@@ -1,0 +1,24 @@
+# Build directories
+build/
+build-tests/
+build-win64/
+build-msvc/
+out/
+cmake-build-*/
+
+# Visual Studio / IDEs
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+
+# Compiled binaries & artifacts
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.res
+*.a
+*.lib
