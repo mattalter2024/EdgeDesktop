@@ -1,0 +1,41 @@
+name: Build & Release Windows 11 Binary
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (x64 MSVC)
+        run: cmake -S . -B build-msvc -A x64 -DEDGEDESKTOP_BUILD_TESTS=ON
+
+      - name: Build EdgeDesktop (Release)
+        run: cmake --build build-msvc --config Release --parallel
+
+      - name: Run Core Unit Tests
+        run: ctest --test-dir build-msvc -C Release --output-on-failure
+
+      - name: Upload EdgeDesktop.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EdgeDesktop-win64
+          path: build-msvc/Release/EdgeDesktop.exe
+
+      - name: Create GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" build-msvc/Release/EdgeDesktop.exe `
+            --title "EdgeDesktop ${{ github.ref_name }}" `
+            --generate-notes
