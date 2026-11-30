@@ -10,8 +10,10 @@ namespace {
 
 constexpr UINT_PTR kTimerHighFreqId = 1;
 constexpr UINT_PTR kTimerIdlePollId = 2;
+constexpr UINT_PTR kTimerMonitorLockSyncId = 3;
 constexpr UINT kHighFreqIntervalMs = 16;
 constexpr UINT kIdlePollIntervalMs = 120;
+constexpr UINT kMonitorLockSyncIntervalMs = 500;
 
 }  // namespace
 
@@ -19,7 +21,9 @@ App::~App() {
     SetHighFreqTimer(false);
     if (msgHwnd_) {
         KillTimer(msgHwnd_, kTimerIdlePollId);
+        KillTimer(msgHwnd_, kTimerMonitorLockSyncId);
     }
+    monitorLocker_.Shutdown();
     overlay_.Shutdown();
     settingsWnd_.Shutdown();
     tray_.Shutdown();
@@ -32,6 +36,7 @@ App::~App() {
 int App::Run(HINSTANCE hInstance, bool forceMinimized) {
     hInstance_ = hInstance;
     EnablePerMonitorDpiAwareness();
+    monitorLocker_.Initialize();
 
     bool firstRun = (GetFileAttributesW(GetSettingsFilePath().c_str()) == INVALID_FILE_ATTRIBUTES);
     settings_ = LoadSettingsFromDisk();
@@ -40,6 +45,7 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
     auto monitors = EnumerateMonitors();
     engine_.SetSettings(settings_);
     engine_.SetMonitors(monitors);
+    SyncMonitorLocks();
 
     // Register hidden top-level message window (needs non-HWND_MESSAGE to receive WM_DISPLAYCHANGE / WM_SETTINGCHANGE)
     WNDCLASSEXW wc{};
@@ -93,7 +99,7 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
         ApplySettings(updated, true);
     };
     cbs.onTestSwitch = [this](SwitchDirection dir) {
-        SwitchVirtualDesktop(dir, settings_.allowSwitchOverRemoteDesktop);
+        PerformDesktopSwitch(dir);
     };
     cbs.onRefreshMonitors = [this]() {
         RefreshMonitors();
@@ -110,7 +116,9 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
                             std::move(cbs));
 
     // Start lightweight idle poll timer (handles RDP / accessibility pointer tools)
+    // and periodic locked-monitor window pin sync (keeps locked displays fixed even on Win+Ctrl+Arrows)
     SetTimer(msgHwnd_, kTimerIdlePollId, kIdlePollIntervalMs, nullptr);
+    SetTimer(msgHwnd_, kTimerMonitorLockSyncId, kMonitorLockSyncIntervalMs, nullptr);
 
     // Show Settings on first run or when not set to start minimized
     if (!forceMinimized && (firstRun || !settings_.startMinimizedToTray)) {
@@ -146,6 +154,8 @@ LRESULT CALLBACK App::MsgWndProcStatic(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 LRESULT App::MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msgTaskbarCreated_ != 0 && msg == msgTaskbarCreated_) {
         tray_.ReaddAfterExplorerRestart();
+        monitorLocker_.Reconnect();
+        SyncMonitorLocks();
         return 0;
     }
 
@@ -163,6 +173,8 @@ LRESULT App::MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_TIMER:
             if (wParam == kTimerHighFreqId || wParam == kTimerIdlePollId) {
                 RunPointerTick();
+            } else if (wParam == kTimerMonitorLockSyncId) {
+                SyncMonitorLocks();
             }
             return 0;
 
@@ -204,10 +216,10 @@ LRESULT App::MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
                 case kCmdSwitchPrev:
-                    SwitchVirtualDesktop(SwitchDirection::Previous, settings_.allowSwitchOverRemoteDesktop);
+                    PerformDesktopSwitch(SwitchDirection::Previous);
                     break;
                 case kCmdSwitchNext:
-                    SwitchVirtualDesktop(SwitchDirection::Next, settings_.allowSwitchOverRemoteDesktop);
+                    PerformDesktopSwitch(SwitchDirection::Next);
                     break;
                 case kCmdExit:
                     PostQuitMessage(0);
@@ -235,6 +247,8 @@ void App::ApplySettings(const AppSettings& newSettings, bool saveToDisk) {
     settings_.Clamp();
 
     engine_.SetSettings(settings_);
+    SyncMonitorLocks();
+
     if (!settings_.enabled || !settings_.showEdgeIndicator) {
         overlay_.Hide();
     }
@@ -254,8 +268,25 @@ void App::RefreshMonitors() {
     auto monitors = EnumerateMonitors();
     engine_.SetMonitors(monitors);
     settingsWnd_.UpdateMonitors(monitors);
+    SyncMonitorLocks();
     overlay_.Hide();
     SetHighFreqTimer(false);
+}
+
+void App::SyncMonitorLocks() {
+    if (!settings_.enabled) {
+        monitorLocker_.UnpinAllManagedWindows();
+        return;
+    }
+    monitorLocker_.SyncLockedMonitors(settings_.disabledMonitorIds);
+}
+
+void App::PerformDesktopSwitch(SwitchDirection direction) {
+    if (direction == SwitchDirection::None) return;
+    // Ensure any recently opened or moved windows on locked monitors are pinned
+    // immediately before Windows 11 switches virtual desktops.
+    SyncMonitorLocks();
+    SwitchVirtualDesktop(direction, settings_.allowSwitchOverRemoteDesktop);
 }
 
 void App::RunPointerTick() {
@@ -273,7 +304,7 @@ void App::RunPointerTick() {
 
 void App::ExecuteAction(const EngineAction& action) {
     if (action.switchDirection != SwitchDirection::None) {
-        SwitchVirtualDesktop(action.switchDirection, settings_.allowSwitchOverRemoteDesktop);
+        PerformDesktopSwitch(action.switchDirection);
         if (action.warpCursorTo.has_value()) {
             SetCurrentCursorPosition(*action.warpCursorTo);
         }

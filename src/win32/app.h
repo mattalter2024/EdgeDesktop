@@ -11,6 +11,7 @@
 #include "core/edge_switch_engine.h"
 #include "core/settings.h"
 #include "win32/edge_overlay.h"
+#include "win32/monitor_locker.h"
 #include "win32/raw_input_tracker.h"
 #include "win32/settings_window.h"
 #include "win32/tray_icon.h"
@@ -36,6 +37,8 @@ private:
 
     void ApplySettings(const AppSettings& newSettings, bool saveToDisk);
     void RefreshMonitors();
+    void SyncMonitorLocks();
+    void PerformDesktopSwitch(SwitchDirection direction);
     void ExecuteAction(const EngineAction& action);
     void RunPointerTick();
     void SetHighFreqTimer(bool active);
@@ -48,6 +51,7 @@ private:
 
     AppSettings settings_{};
     EdgeSwitchEngine engine_;
+    MonitorDesktopLocker monitorLocker_;
     RawInputTracker rawInput_;
     EdgeOverlay overlay_;
     TrayIcon tray_;

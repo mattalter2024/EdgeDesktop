@@ -17,9 +17,9 @@ A lightweight, native **Windows 11** desktop utility (C++20 / Win32 / DWM Mica /
   - **Touchpad Edge Push-Through**: Keep sliding your finger past the screen edge to surge the indicator and trigger a switch faster.
   - **Precision Touchpad Multi-Finger Horizontal Swipe**: Optional 3-finger or 4-finger horizontal swipe with natural/inverted direction toggle.
 
-- **Multi-Monitor Understanding & Per-Display Controls**
+- **Multi-Monitor Understanding & Per-Display Locking**
   - Automatically enumerates all connected displays with real EDID monitor names, resolutions, and layout positions (live-updated on `WM_DISPLAYCHANGE`).
-  - Interactive **Displays & Multi-Monitor** layout map in Settings: click any monitor tile (or flip its toggle switch) to **disable desktop switching on a selected monitor**.
+  - Interactive **Displays & Multi-Monitor** layout map in Settings: click any monitor tile (or flip its toggle switch) to **lock** that monitor — EdgeDesktop automatically pins windows on locked monitors across all Windows 11 virtual desktops (`IVirtualDesktopPinnedApps`) so those monitors stay fixed/unchanged when switching desktops on other monitors, cleanly unpins windows dragged off a locked monitor, and ignores screen-edge triggers on locked monitors.
   - Shared internal boundaries between adjacent monitors never trigger desktop switching.
 
 - **Switch Past Fullscreen Remote Desktop**

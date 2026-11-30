@@ -628,8 +628,8 @@ void SettingsWindow::RebuildLayout() {
         std::wostringstream sub;
         sub << m.bounds.Width() << L" \u00D7 " << m.bounds.Height()
             << L" (" << m.bounds.left << L", " << m.bounds.top << L") \u2014 "
-            << (monEnabled ? L"Desktop switching enabled"
-                           : L"Do not change desktops on this monitor");
+            << (monEnabled ? L"Switches virtual desktops"
+                           : L"Locked \u2014 windows stay fixed across all desktops");
 
         LayoutItem item;
         item.kind = ItemKind::Toggle;
@@ -897,9 +897,9 @@ void SettingsWindow::Paint(HDC hdc) {
 
                 Gdiplus::RectF mtRc(rx + S(18), ry + S(10), rw - S(124), static_cast<float>(S(20)));
                 Gdiplus::RectF msRc(rx + S(18), ry + S(29), rw - S(124), static_cast<float>(S(16)));
-                g.DrawString(L"Click a monitor below to enable or disable desktop switching on it",
+                g.DrawString(L"Click a monitor: ON switches desktops \u2022 LOCKED keeps its windows fixed",
                              -1, &fontSub, mtRc, &sfLeft, &tB);
-                g.DrawString(L"Shared inner edges between monitors never trigger switching",
+                g.DrawString(L"Locked monitors pin their windows across all desktops and ignore edge triggers",
                              -1, &fontSub, msRc, &sfLeft, &sB);
 
                 // Refresh button
@@ -957,7 +957,7 @@ void SettingsWindow::Paint(HDC hdc) {
                         Gdiplus::RectF numRc(tx + S(2), ty + S(4), tw - S(4), th * 0.52f);
                         g.DrawString(numLabel.str().c_str(), -1, &fontSection, numRc, &sfCenter, &labelBrush);
 
-                        std::wstring stateLabel = monOn ? L"ON" : L"OFF";
+                        std::wstring stateLabel = monOn ? L"ON" : L"LOCKED";
                         Gdiplus::RectF stRc(tx + S(2), ty + th * 0.50f, tw - S(4), th * 0.42f);
                         g.DrawString(stateLabel.c_str(), -1, &fontBadge, stRc, &sfCenter, &labelBrush);
                     } else {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(EdgeDesktop VERSION 1.1.0 LANGUAGES CXX)
+project(EdgeDesktop VERSION 1.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ if(WIN32)
         src/win32/app.cpp
         src/win32/win11_theme.cpp
         src/win32/desktop_switcher.cpp
+        src/win32/monitor_locker.cpp
         src/win32/raw_input_tracker.cpp
         src/win32/edge_overlay.cpp
         src/win32/tray_icon.cpp
@@ -52,6 +53,7 @@ if(WIN32)
         dwmapi
         uxtheme
         hid
+        ole32
         advapi32
         comctl32
     )
