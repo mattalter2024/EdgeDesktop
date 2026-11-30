@@ -37,8 +37,9 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
     settings_ = LoadSettingsFromDisk();
     accentColor_ = GetSystemAccentColor(IsSystemDarkMode());
 
+    auto monitors = EnumerateMonitors();
     engine_.SetSettings(settings_);
-    engine_.SetMonitors(EnumerateMonitors());
+    engine_.SetMonitors(monitors);
 
     // Register hidden top-level message window (needs non-HWND_MESSAGE to receive WM_DISPLAYCHANGE / WM_SETTINGCHANGE)
     WNDCLASSEXW wc{};
@@ -73,7 +74,10 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
             PointerContext ctx;
             ctx.cursorPos = GetCurrentCursorPosition();
             ctx.mouseButtonDown = IsAnyMouseButtonDown();
-            ctx.inFullscreenApp = settings_.pauseInFullscreenApps ? IsForegroundFullscreen() : false;
+            ctx.inRemoteDesktop = IsForegroundRemoteDesktop();
+            ctx.inFullscreenApp = settings_.pauseInFullscreenApps
+                                      ? IsForegroundFullscreen(ctx.cursorPos)
+                                      : false;
             EngineAction action = engine_.OnTouchpadFrame(frame, ctx, GetNowMs());
             ExecuteAction(action);
             if (frame.contactCount > 0) {
@@ -89,7 +93,10 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
         ApplySettings(updated, true);
     };
     cbs.onTestSwitch = [this](SwitchDirection dir) {
-        SwitchVirtualDesktop(dir);
+        SwitchVirtualDesktop(dir, settings_.allowSwitchOverRemoteDesktop);
+    };
+    cbs.onRefreshMonitors = [this]() {
+        RefreshMonitors();
     };
     cbs.onRequestExit = [this]() {
         PostQuitMessage(0);
@@ -97,6 +104,7 @@ int App::Run(HINSTANCE hInstance, bool forceMinimized) {
 
     settingsWnd_.Initialize(hInstance_,
                             settings_,
+                            monitors,
                             rawInput_.HasPrecisionTouchpad(),
                             rawInput_.HasAnyTouchpad(),
                             std::move(cbs));
@@ -159,9 +167,7 @@ LRESULT App::MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_DISPLAYCHANGE:
-            engine_.SetMonitors(EnumerateMonitors());
-            overlay_.Hide();
-            SetHighFreqTimer(false);
+            RefreshMonitors();
             return 0;
 
         case WM_SETTINGCHANGE:
@@ -198,10 +204,10 @@ LRESULT App::MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
                 case kCmdSwitchPrev:
-                    SwitchVirtualDesktop(SwitchDirection::Previous);
+                    SwitchVirtualDesktop(SwitchDirection::Previous, settings_.allowSwitchOverRemoteDesktop);
                     break;
                 case kCmdSwitchNext:
-                    SwitchVirtualDesktop(SwitchDirection::Next);
+                    SwitchVirtualDesktop(SwitchDirection::Next, settings_.allowSwitchOverRemoteDesktop);
                     break;
                 case kCmdExit:
                     PostQuitMessage(0);
@@ -244,11 +250,22 @@ void App::ApplySettings(const AppSettings& newSettings, bool saveToDisk) {
     RefreshTrayTooltip();
 }
 
+void App::RefreshMonitors() {
+    auto monitors = EnumerateMonitors();
+    engine_.SetMonitors(monitors);
+    settingsWnd_.UpdateMonitors(monitors);
+    overlay_.Hide();
+    SetHighFreqTimer(false);
+}
+
 void App::RunPointerTick() {
     PointerContext ctx;
     ctx.cursorPos = GetCurrentCursorPosition();
     ctx.mouseButtonDown = IsAnyMouseButtonDown();
-    ctx.inFullscreenApp = settings_.pauseInFullscreenApps ? IsForegroundFullscreen() : false;
+    ctx.inRemoteDesktop = IsForegroundRemoteDesktop();
+    ctx.inFullscreenApp = settings_.pauseInFullscreenApps
+                              ? IsForegroundFullscreen(ctx.cursorPos)
+                              : false;
 
     EngineAction action = engine_.OnPointerTick(ctx, GetNowMs());
     ExecuteAction(action);
@@ -256,7 +273,7 @@ void App::RunPointerTick() {
 
 void App::ExecuteAction(const EngineAction& action) {
     if (action.switchDirection != SwitchDirection::None) {
-        SwitchVirtualDesktop(action.switchDirection);
+        SwitchVirtualDesktop(action.switchDirection, settings_.allowSwitchOverRemoteDesktop);
         if (action.warpCursorTo.has_value()) {
             SetCurrentCursorPosition(*action.warpCursorTo);
         }

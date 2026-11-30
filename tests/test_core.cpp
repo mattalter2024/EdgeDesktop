@@ -261,10 +261,99 @@ void TestGuardsMouseButtonAndFullscreen() {
     CHECK(aDrag.switchDirection == SwitchDirection::None);
 
     // Fullscreen app cancels dwell and swipe
-    PointerContext fs{Point{1919, 500}, false, true};
+    PointerContext fs{Point{1919, 500}, false, true, false};
     engine.OnPointerTick(fs, 2000);
     auto aFs = engine.OnPointerTick(fs, 2500);
     CHECK(aFs.switchDirection == SwitchDirection::None);
+}
+
+void TestDisabledMonitorsAndWrap() {
+    EdgeSwitchEngine engine;
+    engine.SetMonitors({
+        MonitorInfo{Rect{0, 0, 1920, 1080}, true, R"(\\.\DISPLAY1)", "Display 1", true},
+        MonitorInfo{Rect{1920, 0, 3840, 1080}, false, R"(\\.\DISPLAY2)", "Display 2", true},
+    });
+
+    AppSettings s;
+    s.mouseDwellMs = 200;
+    s.cooldownMs = 200;
+    s.afterSwitch = AfterSwitchBehavior::WrapOpposite;
+    s.bounceDistancePx = 24;
+    s.SetMonitorDisabled(R"(\\.\DISPLAY2)", true);
+    s.touchpadEnabled = true;
+    s.touchpadSwipeGestureEnabled = true;
+    s.touchpadSwipeFingers = 3;
+    engine.SetSettings(s);
+
+    // JSON round-trip with backslashes in Windows monitor device IDs
+    std::string json = SerializeSettingsJson(s);
+    AppSettings parsed;
+    CHECK(DeserializeSettingsJson(json, parsed));
+    CHECK(parsed.IsMonitorDisabled(R"(\\.\DISPLAY2)"));
+    CHECK(!parsed.IsMonitorDisabled(R"(\\.\DISPLAY1)"));
+
+    // Outer right edge of disabled Display 2 must NOT trigger switching
+    PointerContext onDisabledRight{Point{3839, 500}, false, false, false};
+    engine.OnPointerTick(onDisabledRight, 1000);
+    auto aDisabled = engine.OnPointerTick(onDisabledRight, 1400);
+    CHECK(aDisabled.switchDirection == SwitchDirection::None);
+    CHECK(!aDisabled.overlay.visible);
+
+    // 3-finger touchpad swipe while cursor is on disabled Display 2 must NOT trigger
+    PointerContext midDisabled{Point{2500, 500}, false, false, false};
+    engine.OnTouchpadFrame(TouchpadFrame{3, 0.30f, 0.50f}, midDisabled, 1500);
+    auto swDisabled = engine.OnTouchpadFrame(TouchpadFrame{3, 0.55f, 0.50f}, midDisabled, 1560);
+    CHECK(swDisabled.switchDirection == SwitchDirection::None);
+    engine.OnTouchpadFrame(TouchpadFrame{0, 0.0f, 0.0f}, midDisabled, 1600);
+
+    // Shared internal boundary on Display 1 right edge (x=1919) STILL must NOT trigger
+    PointerContext sharedEdge{Point{1919, 500}, false, false, false};
+    engine.OnPointerTick(sharedEdge, 1700);
+    auto aShared = engine.OnPointerTick(sharedEdge, 2100);
+    CHECK(aShared.switchDirection == SwitchDirection::None);
+
+    // Outer left edge of enabled Display 1 MUST trigger, and WrapOpposite stays on enabled Display 1
+    engine.OnRawPointerDelta(-10, 0, InputSource::Mouse, 2190);
+    PointerContext onEnabledLeft{Point{0, 500}, false, false, false};
+    engine.OnPointerTick(onEnabledLeft, 2200);
+    auto aEnabled = engine.OnPointerTick(onEnabledLeft, 2400);
+    CHECK(aEnabled.switchDirection == SwitchDirection::Previous);
+    CHECK(aEnabled.warpCursorTo.has_value());
+    CHECK(aEnabled.warpCursorTo->x == 1919 - 24);
+}
+
+void TestRemoteDesktopFullscreenBypass() {
+    EdgeSwitchEngine engine;
+    engine.SetMonitors({MonitorInfo{Rect{0, 0, 1920, 1080}, true, R"(\\.\DISPLAY1)", "Display 1", true}});
+
+    AppSettings s;
+    s.mouseDwellMs = 150;
+    s.pauseInFullscreenApps = true;
+    s.allowSwitchOverRemoteDesktop = true;
+    s.touchpadEnabled = true;
+    s.touchpadSwipeGestureEnabled = true;
+    s.touchpadSwipeFingers = 3;
+    engine.SetSettings(s);
+
+    // Fullscreen Remote Desktop MUST allow edge dwell switching when allowSwitchOverRemoteDesktop=true
+    PointerContext rdpFs{Point{1919, 500}, false, true, true};
+    engine.OnPointerTick(rdpFs, 1000);
+    auto aRdp = engine.OnPointerTick(rdpFs, 1150);
+    CHECK(aRdp.switchDirection == SwitchDirection::Next);
+
+    // Fullscreen Remote Desktop MUST also allow touchpad swipe when allowSwitchOverRemoteDesktop=true
+    PointerContext rdpMid{Point{960, 540}, false, true, true};
+    engine.OnTouchpadFrame(TouchpadFrame{3, 0.30f, 0.50f}, rdpMid, 2000);
+    auto swRdp = engine.OnTouchpadFrame(TouchpadFrame{3, 0.52f, 0.50f}, rdpMid, 2060);
+    CHECK(swRdp.switchDirection == SwitchDirection::Next);
+    engine.OnTouchpadFrame(TouchpadFrame{0, 0.0f, 0.0f}, rdpMid, 2100);
+
+    // Turning allowSwitchOverRemoteDesktop OFF causes fullscreen RDP to be blocked by fullscreen guard
+    s.allowSwitchOverRemoteDesktop = false;
+    engine.SetSettings(s);
+    engine.OnPointerTick(rdpFs, 3000);
+    auto aRdpBlocked = engine.OnPointerTick(rdpFs, 3500);
+    CHECK(aRdpBlocked.switchDirection == SwitchDirection::None);
 }
 
 }  // namespace
@@ -277,6 +366,8 @@ int main() {
     TestTouchpadSeparateDwellAndEdgePushThrough();
     TestPrecisionTouchpadThreeFingerSwipe();
     TestGuardsMouseButtonAndFullscreen();
+    TestDisabledMonitorsAndWrap();
+    TestRemoteDesktopFullscreenBypass();
 
     std::cout << "EdgeDesktop core tests: " << (gTestsRun - gTestsFailed)
               << "/" << gTestsRun << " passed.\n";

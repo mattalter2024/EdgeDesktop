@@ -10,6 +10,17 @@ void MonitorGeometry::SetMonitors(std::vector<MonitorInfo> monitors) {
     monitors_ = std::move(monitors);
 }
 
+void MonitorGeometry::ApplyDisabledMonitors(const std::vector<std::string>& disabledIds) {
+    for (auto& m : monitors_) {
+        if (m.id.empty()) {
+            m.switchingEnabled = true;
+            continue;
+        }
+        bool disabled = std::find(disabledIds.begin(), disabledIds.end(), m.id) != disabledIds.end();
+        m.switchingEnabled = !disabled;
+    }
+}
+
 int MonitorGeometry::FindMonitorIndex(Point p) const {
     for (int i = 0; i < static_cast<int>(monitors_.size()); ++i) {
         if (monitors_[i].bounds.Contains(p)) {
@@ -32,6 +43,12 @@ int MonitorGeometry::FindMonitorIndex(Point p) const {
         }
     }
     return bestIdx;
+}
+
+bool MonitorGeometry::IsPointOnDisabledMonitor(Point p) const {
+    int idx = FindMonitorIndex(p);
+    if (idx < 0) return false;
+    return !monitors_[idx].switchingEnabled;
 }
 
 bool MonitorGeometry::HasAdjacentMonitorOnLeft(int monitorIdx, int y) const {
@@ -72,7 +89,7 @@ EdgeHit MonitorGeometry::DetectOuterEdge(Point p,
                                          bool enableLeft,
                                          bool enableRight) const {
     int idx = FindMonitorIndex(p);
-    if (idx < 0) {
+    if (idx < 0 || !monitors_[idx].switchingEnabled) {
         return {};
     }
     const Rect& r = monitors_[idx].bounds;
@@ -131,12 +148,13 @@ std::optional<Point> MonitorGeometry::ComputePostSwitchCursor(
         }
     }
 
-    // WrapOpposite: find the outermost monitor on the opposite side covering currentPos.y
-    // (or the overall outermost monitor on the opposite side if none directly covers y).
+    // WrapOpposite: find the outermost ENABLED monitor on the opposite side covering currentPos.y
+    // (or the overall outermost enabled monitor on the opposite side if none directly covers y).
     int targetIdx = hit.monitorIndex;
     bool foundCoveringY = false;
 
     for (int i = 0; i < static_cast<int>(monitors_.size()); ++i) {
+        if (!monitors_[i].switchingEnabled) continue;
         const Rect& r = monitors_[i].bounds;
         bool coversY = (currentPos.y >= r.top && currentPos.y < r.bottom);
         if (hit.edge == ScreenEdge::Right) {

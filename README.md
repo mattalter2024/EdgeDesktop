@@ -17,11 +17,20 @@ A lightweight, native **Windows 11** desktop utility (C++20 / Win32 / DWM Mica /
   - **Touchpad Edge Push-Through**: Keep sliding your finger past the screen edge to surge the indicator and trigger a switch faster.
   - **Precision Touchpad Multi-Finger Horizontal Swipe**: Optional 3-finger or 4-finger horizontal swipe with natural/inverted direction toggle.
 
+- **Multi-Monitor Understanding & Per-Display Controls**
+  - Automatically enumerates all connected displays with real EDID monitor names, resolutions, and layout positions (live-updated on `WM_DISPLAYCHANGE`).
+  - Interactive **Displays & Multi-Monitor** layout map in Settings: click any monitor tile (or flip its toggle switch) to **disable desktop switching on a selected monitor**.
+  - Shared internal boundaries between adjacent monitors never trigger desktop switching.
+
+- **Switch Past Fullscreen Remote Desktop**
+  - Detects fullscreen Remote Desktop and VM sessions (`mstsc.exe`, Windows App / `msrdc.exe`, Hyper-V `vmconnect.exe`, VMware, VirtualBox, Citrix, Parsec, Moonlight, RustDesk, AnyDesk, TeamViewer, VNC).
+  - Cleanly releases remote keyboard capture back to the local Windows 11 host (with `Ctrl+Alt+Home` fallback for elevated RDP sessions) before switching, so your **local** Windows 11 virtual desktops switch past the fullscreen Remote Desktop instead of switching desktops inside the remote session.
+
 - **Windows 11 Native Look & Smart Guards**
   - Native Windows 11 Fluent Settings window with **DWM Mica** backdrop, rounded corners, Per-Monitor DPI v2 scaling, and live Light/Dark + Windows Accent Color synchronization.
   - Translucent, click-through **Edge Progress Indicator** along the active screen edge.
   - **Preserve Windows 11 Snap Assist**: Automatically pauses edge switching while holding any mouse button (e.g. dragging a window to snap).
-  - **Fullscreen Guard**: Automatically suspends switching in fullscreen games and videos.
+  - **Monitor-Aware Fullscreen Guard**: Suspends switching on monitors running fullscreen games/videos while still allowing switching past fullscreen Remote Desktop.
   - Runs cleanly in the **System Tray**, supports **Start with Windows**, and persists all settings to `%APPDATA%\EdgeDesktop\settings.json`.
 
 ## Running the Prebuilt Executable

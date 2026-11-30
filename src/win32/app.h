@@ -35,6 +35,7 @@ private:
     LRESULT MsgWndProc(UINT msg, WPARAM wParam, LPARAM lParam);
 
     void ApplySettings(const AppSettings& newSettings, bool saveToDisk);
+    void RefreshMonitors();
     void ExecuteAction(const EngineAction& action);
     void RunPointerTick();
     void SetHighFreqTimer(bool active);

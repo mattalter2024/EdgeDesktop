@@ -23,6 +23,7 @@ struct PointerContext {
     Point cursorPos;
     bool mouseButtonDown = false;
     bool inFullscreenApp = false;
+    bool inRemoteDesktop = false;
 };
 
 struct TouchpadFrame {

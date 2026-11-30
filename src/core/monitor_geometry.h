@@ -3,6 +3,7 @@
 #include "core/settings.h"
 
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace edgedesktop {
@@ -29,8 +30,11 @@ struct Rect {
 };
 
 struct MonitorInfo {
-    Rect bounds;
+    Rect bounds{};
     bool isPrimary = false;
+    std::string id{};              // Stable device ID (e.g. "\\\\.\\DISPLAY1")
+    std::string name{};            // Friendly label (e.g. "Dell U2723QE" or "Display 1")
+    bool switchingEnabled = true;  // False when user disabled desktop switching on this monitor
 };
 
 enum class ScreenEdge {
@@ -49,11 +53,17 @@ public:
     void SetMonitors(std::vector<MonitorInfo> monitors);
     const std::vector<MonitorInfo>& GetMonitors() const { return monitors_; }
 
+    // Updates each monitor's switchingEnabled flag from the list of disabled monitor IDs.
+    void ApplyDisabledMonitors(const std::vector<std::string>& disabledIds);
+
     // Finds the monitor containing point p (or nearest monitor if cursor is clamped).
     int FindMonitorIndex(Point p) const;
 
-    // Detects if cursor p is on a true outer Left or Right edge (excluding internal
-    // shared monitor boundaries and top/bottom corner dead zones).
+    // Returns true if the monitor containing point p has desktop switching disabled.
+    bool IsPointOnDisabledMonitor(Point p) const;
+
+    // Detects if cursor p is on a true outer Left or Right edge (excluding disabled
+    // monitors, internal shared monitor boundaries, and top/bottom corner dead zones).
     EdgeHit DetectOuterEdge(Point p,
                             int edgeThresholdPx,
                             int cornerDeadZonePx,

@@ -136,6 +136,57 @@ bool SkipJsonValue(const std::string& s, size_t& pos) {
     return true;
 }
 
+std::string EscapeJsonString(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (char c : input) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+bool ParseJsonStringArray(const std::string& s, size_t& pos, std::vector<std::string>& out) {
+    SkipWhitespace(s, pos);
+    if (pos >= s.size() || s[pos] != '[') {
+        return false;
+    }
+    ++pos;
+    out.clear();
+
+    while (pos < s.size()) {
+        SkipWhitespace(s, pos);
+        if (pos < s.size() && s[pos] == ']') {
+            ++pos;
+            return true;
+        }
+        std::string item;
+        if (!ParseJsonString(s, pos, item)) {
+            return false;
+        }
+        if (!item.empty() && std::find(out.begin(), out.end(), item) == out.end()) {
+            out.push_back(std::move(item));
+        }
+        SkipWhitespace(s, pos);
+        if (pos < s.size() && s[pos] == ',') {
+            ++pos;
+            continue;
+        }
+        if (pos < s.size() && s[pos] == ']') {
+            ++pos;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 const char* AfterSwitchToString(AfterSwitchBehavior b) {
     switch (b) {
         case AfterSwitchBehavior::BounceBack: return "bounce_back";
@@ -153,6 +204,24 @@ AfterSwitchBehavior AfterSwitchFromString(const std::string& str) {
 
 }  // namespace
 
+bool AppSettings::IsMonitorDisabled(const std::string& monitorId) const {
+    if (monitorId.empty()) return false;
+    return std::find(disabledMonitorIds.begin(), disabledMonitorIds.end(), monitorId) !=
+           disabledMonitorIds.end();
+}
+
+void AppSettings::SetMonitorDisabled(const std::string& monitorId, bool disabled) {
+    if (monitorId.empty()) return;
+    auto it = std::find(disabledMonitorIds.begin(), disabledMonitorIds.end(), monitorId);
+    if (disabled) {
+        if (it == disabledMonitorIds.end()) {
+            disabledMonitorIds.push_back(monitorId);
+        }
+    } else if (it != disabledMonitorIds.end()) {
+        disabledMonitorIds.erase(it);
+    }
+}
+
 void AppSettings::Clamp() {
     mouseDwellMs = ClampInt(mouseDwellMs, 50, 3000);
     edgeThresholdPx = ClampInt(edgeThresholdPx, 1, 24);
@@ -168,6 +237,14 @@ void AppSettings::Clamp() {
     if (behaviorInt < 0 || behaviorInt > 2) {
         afterSwitch = AfterSwitchBehavior::BounceBack;
     }
+    // Deduplicate & drop empties from disabledMonitorIds
+    std::vector<std::string> cleaned;
+    for (const auto& id : disabledMonitorIds) {
+        if (!id.empty() && std::find(cleaned.begin(), cleaned.end(), id) == cleaned.end()) {
+            cleaned.push_back(id);
+        }
+    }
+    disabledMonitorIds = std::move(cleaned);
 }
 
 std::string SerializeSettingsJson(const AppSettings& raw) {
@@ -184,6 +261,13 @@ std::string SerializeSettingsJson(const AppSettings& raw) {
         << "  \"cooldownMs\": " << s.cooldownMs << ",\n"
         << "  \"afterSwitch\": \"" << AfterSwitchToString(s.afterSwitch) << "\",\n"
         << "  \"bounceDistancePx\": " << s.bounceDistancePx << ",\n"
+        << "  \"disabledMonitorIds\": [";
+    for (size_t i = 0; i < s.disabledMonitorIds.size(); ++i) {
+        if (i > 0) oss << ", ";
+        oss << "\"" << EscapeJsonString(s.disabledMonitorIds[i]) << "\"";
+    }
+    oss << "],\n"
+        << "  \"allowSwitchOverRemoteDesktop\": " << (s.allowSwitchOverRemoteDesktop ? "true" : "false") << ",\n"
         << "  \"pauseWhenMouseButtonDown\": " << (s.pauseWhenMouseButtonDown ? "true" : "false") << ",\n"
         << "  \"pauseInFullscreenApps\": " << (s.pauseInFullscreenApps ? "true" : "false") << ",\n"
         << "  \"showEdgeIndicator\": " << (s.showEdgeIndicator ? "true" : "false") << ",\n"
@@ -250,6 +334,8 @@ bool DeserializeSettingsJson(const std::string& json, AppSettings& outSettings) 
             }
         }
         else if (key == "bounceDistancePx") ok = ParseJsonInt(json, pos, parsed.bounceDistancePx);
+        else if (key == "disabledMonitorIds") ok = ParseJsonStringArray(json, pos, parsed.disabledMonitorIds);
+        else if (key == "allowSwitchOverRemoteDesktop") ok = ParseJsonBool(json, pos, parsed.allowSwitchOverRemoteDesktop);
         else if (key == "pauseWhenMouseButtonDown") ok = ParseJsonBool(json, pos, parsed.pauseWhenMouseButtonDown);
         else if (key == "pauseInFullscreenApps") ok = ParseJsonBool(json, pos, parsed.pauseInFullscreenApps);
         else if (key == "showEdgeIndicator") ok = ParseJsonBool(json, pos, parsed.showEdgeIndicator);

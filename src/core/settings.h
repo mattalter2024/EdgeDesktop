@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace edgedesktop {
 
@@ -25,7 +26,12 @@ struct AppSettings {
     AfterSwitchBehavior afterSwitch = AfterSwitchBehavior::BounceBack;
     int bounceDistancePx = 24;       // 8..120 px
 
+    // Multi-monitor settings
+    // Device IDs (e.g. "\\\\.\\DISPLAY2") where desktop switching is disabled
+    std::vector<std::string> disabledMonitorIds;
+
     // Smart guards & feedback
+    bool allowSwitchOverRemoteDesktop = true;  // Switch local desktops past fullscreen RDP/VM windows
     bool pauseWhenMouseButtonDown = true;
     bool pauseInFullscreenApps = true;
     bool showEdgeIndicator = true;
@@ -43,6 +49,9 @@ struct AppSettings {
     // System integration
     bool startWithWindows = false;
     bool startMinimizedToTray = true;
+
+    bool IsMonitorDisabled(const std::string& monitorId) const;
+    void SetMonitorDisabled(const std::string& monitorId, bool disabled);
 
     void Clamp();
     bool operator==(const AppSettings& other) const = default;

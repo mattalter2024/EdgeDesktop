@@ -27,6 +27,9 @@ enum ControlId : int {
     kIdAfterSwitch,
     kIdBounceDistance,
 
+    // Multi-monitor per-display toggle
+    kIdMonitorToggle,
+
     // Touchpad support
     kIdTouchpadEnabled,
     kIdUseSeparateTouchpadDwell,
@@ -37,13 +40,23 @@ enum ControlId : int {
     kIdTouchpadSwipeFingers,
     kIdInvertTouchpadDirection,
 
-    // Smart behavior & system
+    // Remote Desktop, smart guards & system
+    kIdAllowSwitchOverRdp,
     kIdShowEdgeIndicator,
     kIdPauseWhenButtonDown,
     kIdPauseInFullscreen,
     kIdStartWithWindows,
     kIdStartMinimized
 };
+
+std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
 
 Gdiplus::Color ToGpColor(COLORREF c, BYTE alpha = 255) {
     return Gdiplus::Color(alpha, GetRValue(c), GetGValue(c), GetBValue(c));
@@ -90,11 +103,13 @@ SettingsWindow::~SettingsWindow() {
 
 bool SettingsWindow::Initialize(HINSTANCE hInstance,
                                 const AppSettings& initialSettings,
+                                const std::vector<MonitorInfo>& monitors,
                                 bool hasPrecisionTouchpad,
                                 bool hasAnyTouchpad,
                                 Callbacks callbacks) {
     hInstance_ = hInstance;
     settings_ = initialSettings;
+    monitors_ = monitors;
     hasPrecisionTouchpad_ = hasPrecisionTouchpad;
     hasAnyTouchpad_ = hasAnyTouchpad;
     callbacks_ = std::move(callbacks);
@@ -194,6 +209,15 @@ bool SettingsWindow::IsVisible() const {
 
 void SettingsWindow::UpdateSettings(const AppSettings& settings) {
     settings_ = settings;
+    RebuildLayout();
+    UpdateScrollbar();
+    if (hwnd_) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void SettingsWindow::UpdateMonitors(const std::vector<MonitorInfo>& monitors) {
+    monitors_ = monitors;
     RebuildLayout();
     UpdateScrollbar();
     if (hwnd_) {
@@ -526,6 +550,106 @@ void SettingsWindow::RebuildLayout() {
               masterOff || settings_.afterSwitch == AfterSwitchBehavior::StayRequireLeave);
 
     y += S(8);
+    addSection(L"Displays & Multi-Monitor");
+
+    // Interactive proportional multi-monitor layout diagram card
+    {
+        LayoutItem mapItem;
+        mapItem.kind = ItemKind::MonitorMap;
+        mapItem.isDisabled = masterOff;
+        int mapH = S(156);
+        mapItem.rect = {marginX, y, marginX + cardW, y + mapH};
+
+        int refW = S(86);
+        int refH = S(26);
+        btnRefreshMonitorsRect_ = {
+            mapItem.rect.right - S(16) - refW,
+            mapItem.rect.top + S(12),
+            mapItem.rect.right - S(16),
+            mapItem.rect.top + S(12) + refH
+        };
+
+        monitorTileRects_.clear();
+        if (!monitors_.empty()) {
+            int minL = monitors_[0].bounds.left;
+            int minT = monitors_[0].bounds.top;
+            int maxR = monitors_[0].bounds.right;
+            int maxB = monitors_[0].bounds.bottom;
+            for (const auto& m : monitors_) {
+                minL = std::min(minL, m.bounds.left);
+                minT = std::min(minT, m.bounds.top);
+                maxR = std::max(maxR, m.bounds.right);
+                maxB = std::max(maxB, m.bounds.bottom);
+            }
+            int spanW = std::max(1, maxR - minL);
+            int spanH = std::max(1, maxB - minT);
+
+            int padX = S(22);
+            int areaTop = mapItem.rect.top + S(52);
+            int areaBottom = mapItem.rect.bottom - S(14);
+            int areaW = std::max(S(120), cardW - padX * 2);
+            int areaH = std::max(S(50), areaBottom - areaTop);
+
+            double scaleX = static_cast<double>(areaW) / static_cast<double>(spanW);
+            double scaleY = static_cast<double>(areaH) / static_cast<double>(spanH);
+            double scale = std::min(scaleX, scaleY);
+
+            int totalDrawW = static_cast<int>(std::round(spanW * scale));
+            int totalDrawH = static_cast<int>(std::round(spanH * scale));
+            int originX = mapItem.rect.left + (cardW - totalDrawW) / 2;
+            int originY = areaTop + (areaH - totalDrawH) / 2;
+            int tileGap = S(3);
+
+            for (const auto& m : monitors_) {
+                int l = originX + static_cast<int>(std::round((m.bounds.left - minL) * scale)) + tileGap;
+                int t = originY + static_cast<int>(std::round((m.bounds.top - minT) * scale)) + tileGap;
+                int r = originX + static_cast<int>(std::round((m.bounds.right - minL) * scale)) - tileGap;
+                int b = originY + static_cast<int>(std::round((m.bounds.bottom - minT) * scale)) - tileGap;
+                if (r - l < S(36)) r = l + S(36);
+                if (b - t < S(28)) b = t + S(28);
+                monitorTileRects_.push_back(RECT{l, t, r, b});
+            }
+        }
+
+        items_.push_back(std::move(mapItem));
+        y += mapH + S(6);
+    }
+
+    // Individual toggle card for each connected display
+    for (int i = 0; i < static_cast<int>(monitors_.size()); ++i) {
+        const MonitorInfo& m = monitors_[i];
+        bool monEnabled = !settings_.IsMonitorDisabled(m.id);
+
+        std::wstring title = Utf8ToWide(m.name);
+        if (m.isPrimary) {
+            title += L" \u2022 Primary";
+        }
+
+        std::wostringstream sub;
+        sub << m.bounds.Width() << L" \u00D7 " << m.bounds.Height()
+            << L" (" << m.bounds.left << L", " << m.bounds.top << L") \u2014 "
+            << (monEnabled ? L"Desktop switching enabled"
+                           : L"Do not change desktops on this monitor");
+
+        LayoutItem item;
+        item.kind = ItemKind::Toggle;
+        item.id = kIdMonitorToggle;
+        item.monitorIndex = i;
+        item.title = std::move(title);
+        item.subtitle = sub.str();
+        item.isDisabled = masterOff;
+        int h = S(62);
+        item.rect = {marginX, y, marginX + cardW, y + h};
+        int toggleW = S(44);
+        int toggleH = S(22);
+        int tx = item.rect.right - S(18) - toggleW;
+        int ty = item.rect.top + (h - toggleH) / 2;
+        item.controlRect = {tx, ty, tx + toggleW, ty + toggleH};
+        items_.push_back(std::move(item));
+        y += h + S(6);
+    }
+
+    y += S(8);
     addSection(L"Touchpad Support");
     bool tpDisabled = masterOff || !settings_.touchpadEnabled;
 
@@ -573,7 +697,12 @@ void SettingsWindow::RebuildLayout() {
               tpDisabled || !settings_.touchpadSwipeGestureEnabled);
 
     y += S(8);
-    addSection(L"Smart Guards & System");
+    addSection(L"Remote Desktop, Smart Guards & System");
+
+    addToggle(kIdAllowSwitchOverRdp,
+              L"Switch Past Fullscreen Remote Desktop",
+              L"Release RDP / VM keyboard capture so local Windows 11 desktops switch instead of the remote session",
+              masterOff);
 
     addToggle(kIdShowEdgeIndicator,
               L"Visual Edge Dwell Indicator",
@@ -586,8 +715,8 @@ void SettingsWindow::RebuildLayout() {
               masterOff);
 
     addToggle(kIdPauseInFullscreen,
-              L"Pause in Fullscreen Apps & Games",
-              L"Automatically suspend edge switching when a fullscreen game or video is active",
+              L"Pause in Other Fullscreen Apps & Games",
+              L"Suspend switching on a monitor running a fullscreen game or video (Remote Desktop allowed above)",
               masterOff);
 
     addToggle(kIdStartWithWindows,
@@ -716,15 +845,18 @@ void SettingsWindow::Paint(HDC hdc) {
                 Gdiplus::RectF badgeRc(badgeX, badgeY, badgeW, badgeH);
                 g.DrawString(badgeText, -1, &fontBadge, badgeRc, &sfCenter, &badgeFg);
 
-                // Hardware / Touchpad status subtitle
-                std::wstring hwStatus;
+                // Hardware / Display / Touchpad status subtitle
+                std::wostringstream hwOss;
+                hwOss << monitors_.size() << (monitors_.size() == 1 ? L" display" : L" displays")
+                      << L" \u2022 ";
                 if (hasPrecisionTouchpad_) {
-                    hwStatus = L"Windows Precision Touchpad detected \u2022 Mouse & Touchpad ready";
+                    hwOss << L"Windows Precision Touchpad detected";
                 } else if (hasAnyTouchpad_) {
-                    hwStatus = L"Touchpad detected \u2022 Edge dwell & push-through active";
+                    hwOss << L"Touchpad detected";
                 } else {
-                    hwStatus = L"Mouse edge switcher ready \u2022 Touchpad auto-activates when connected";
+                    hwOss << L"Mouse ready (Touchpad auto-detects)";
                 }
+                std::wstring hwStatus = hwOss.str();
                 Gdiplus::RectF subRc(rx + S(18), ry + S(42), rw - S(36), static_cast<float>(S(18)));
                 g.DrawString(hwStatus.c_str(), -1, &fontSub, subRc, &sfLeft, &textSecondary);
 
@@ -753,6 +885,86 @@ void SettingsWindow::Paint(HDC hdc) {
             if (item.kind == ItemKind::SectionTitle) {
                 Gdiplus::RectF secRc(rx + S(2), ry, rw, rh);
                 g.DrawString(item.title.c_str(), -1, &fontSection, secRc, &sfLeft, &textPrimary);
+                continue;
+            }
+
+            if (item.kind == ItemKind::MonitorMap) {
+                FillRoundedRect(g, cardBrush, rx, ry, rw, rh, cardRadius);
+                DrawRoundedRect(g, cardBorderPen, rx, ry, rw, rh, cardRadius);
+
+                const Gdiplus::SolidBrush& tB = item.isDisabled ? textDisabled : textPrimary;
+                const Gdiplus::SolidBrush& sB = item.isDisabled ? textDisabled : textSecondary;
+
+                Gdiplus::RectF mtRc(rx + S(18), ry + S(10), rw - S(124), static_cast<float>(S(20)));
+                Gdiplus::RectF msRc(rx + S(18), ry + S(29), rw - S(124), static_cast<float>(S(16)));
+                g.DrawString(L"Click a monitor below to enable or disable desktop switching on it",
+                             -1, &fontSub, mtRc, &sfLeft, &tB);
+                g.DrawString(L"Shared inner edges between monitors never trigger switching",
+                             -1, &fontSub, msRc, &sfLeft, &sB);
+
+                // Refresh button
+                {
+                    bool refHover = (hoverItemIdx_ == idx && hoverSubIndex_ == -2);
+                    float bx = static_cast<float>(btnRefreshMonitorsRect_.left);
+                    float by = static_cast<float>(btnRefreshMonitorsRect_.top - scrollY_);
+                    float bw = static_cast<float>(btnRefreshMonitorsRect_.right - btnRefreshMonitorsRect_.left);
+                    float bh = static_cast<float>(btnRefreshMonitorsRect_.bottom - btnRefreshMonitorsRect_.top);
+                    Gdiplus::SolidBrush btnB(ToGpColor(refHover ? palette_.buttonHoverBg : palette_.buttonBg));
+                    Gdiplus::Pen btnP(ToGpColor(palette_.buttonBorder), 1.0f);
+                    FillRoundedRect(g, btnB, bx, by, bw, bh, static_cast<float>(S(5)));
+                    DrawRoundedRect(g, btnP, bx, by, bw, bh, static_cast<float>(S(5)));
+                    Gdiplus::RectF tr(bx, by, bw, bh);
+                    g.DrawString(L"Refresh", -1, &fontSub, tr, &sfCenter, &textPrimary);
+                }
+
+                // Draw proportional monitor tiles
+                BYTE baseAlpha = item.isDisabled ? 110 : 255;
+                for (int mi = 0; mi < static_cast<int>(monitors_.size()) &&
+                                 mi < static_cast<int>(monitorTileRects_.size()); ++mi) {
+                    const MonitorInfo& m = monitors_[mi];
+                    const RECT& tr = monitorTileRects_[mi];
+                    bool monOn = !settings_.IsMonitorDisabled(m.id);
+                    bool tileHover = (!item.isDisabled && hoverItemIdx_ == idx && hoverSubIndex_ == mi);
+
+                    float tx = static_cast<float>(tr.left);
+                    float ty = static_cast<float>(tr.top - scrollY_);
+                    float tw = static_cast<float>(tr.right - tr.left);
+                    float th = static_cast<float>(tr.bottom - tr.top);
+                    float tileR = static_cast<float>(S(6));
+
+                    if (monOn) {
+                        Gdiplus::SolidBrush fill(ToGpColor(
+                            tileHover ? palette_.accentHover : palette_.accent, baseAlpha));
+                        FillRoundedRect(g, fill, tx, ty, tw, th, tileR);
+                        Gdiplus::Pen border(ToGpColor(palette_.textOnAccent, 70), 1.0f);
+                        DrawRoundedRect(g, border, tx, ty, tw, th, tileR);
+                    } else {
+                        Gdiplus::SolidBrush fill(ToGpColor(
+                            tileHover ? palette_.buttonHoverBg : palette_.buttonBg, baseAlpha));
+                        Gdiplus::Pen border(ToGpColor(palette_.toggleOffTrack, baseAlpha), 1.4f);
+                        FillRoundedRect(g, fill, tx, ty, tw, th, tileR);
+                        DrawRoundedRect(g, border, tx, ty, tw, th, tileR);
+                    }
+
+                    Gdiplus::SolidBrush labelBrush(ToGpColor(
+                        monOn ? palette_.textOnAccent : palette_.textSecondary, baseAlpha));
+
+                    std::wostringstream numLabel;
+                    numLabel << (mi + 1);
+                    if (m.isPrimary) numLabel << L"\u2605";
+
+                    if (th >= static_cast<float>(S(46))) {
+                        Gdiplus::RectF numRc(tx + S(2), ty + S(4), tw - S(4), th * 0.52f);
+                        g.DrawString(numLabel.str().c_str(), -1, &fontSection, numRc, &sfCenter, &labelBrush);
+
+                        std::wstring stateLabel = monOn ? L"ON" : L"OFF";
+                        Gdiplus::RectF stRc(tx + S(2), ty + th * 0.50f, tw - S(4), th * 0.42f);
+                        g.DrawString(stateLabel.c_str(), -1, &fontBadge, stRc, &sfCenter, &labelBrush);
+                    } else {
+                        Gdiplus::RectF numRc(tx, ty, tw, th);
+                        g.DrawString(numLabel.str().c_str(), -1, &fontValue, numRc, &sfCenter, &labelBrush);
+                    }
+                }
                 continue;
             }
 
@@ -795,7 +1007,7 @@ void SettingsWindow::Paint(HDC hdc) {
                 g.DrawString(item.title.c_str(), -1, &fontTitle, tRc, &sfLeft, &titleBrush);
                 g.DrawString(item.subtitle.c_str(), -1, &fontSub, sRc, &sfLeft, &subBrush);
 
-                bool isOn = GetToggleValue(item.id);
+                bool isOn = GetToggleValue(item);
                 float tx = static_cast<float>(item.controlRect.left);
                 float ty = static_cast<float>(item.controlRect.top - scrollY_);
                 float tw = static_cast<float>(item.controlRect.right - item.controlRect.left);
@@ -935,6 +1147,17 @@ void SettingsWindow::HandleMouseMove(int x, int y) {
         if (item.kind == ItemKind::HeaderBanner) {
             if (PtInRectXY(btnTestPrevRect_, x, contentY)) newSub = 0;
             else if (PtInRectXY(btnTestNextRect_, x, contentY)) newSub = 1;
+        } else if (item.kind == ItemKind::MonitorMap) {
+            if (PtInRectXY(btnRefreshMonitorsRect_, x, contentY)) {
+                newSub = -2;
+            } else if (!item.isDisabled) {
+                for (int mi = 0; mi < static_cast<int>(monitorTileRects_.size()); ++mi) {
+                    if (PtInRectXY(monitorTileRects_[mi], x, contentY)) {
+                        newSub = mi;
+                        break;
+                    }
+                }
+            }
         } else if (item.kind == ItemKind::FooterActions) {
             if (PtInRectXY(btnResetRect_, x, contentY)) newSub = 0;
             else if (PtInRectXY(btnExitRect_, x, contentY)) newSub = 1;
@@ -973,6 +1196,24 @@ void SettingsWindow::HandleMouseDown(int x, int y) {
             return;
         }
 
+        if (item.kind == ItemKind::MonitorMap) {
+            if (PtInRectXY(btnRefreshMonitorsRect_, x, contentY)) {
+                if (callbacks_.onRefreshMonitors) {
+                    callbacks_.onRefreshMonitors();
+                }
+                return;
+            }
+            if (!item.isDisabled) {
+                for (int mi = 0; mi < static_cast<int>(monitorTileRects_.size()); ++mi) {
+                    if (PtInRectXY(monitorTileRects_[mi], x, contentY)) {
+                        ToggleMonitorAt(mi);
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
         if (item.kind == ItemKind::FooterActions) {
             if (PtInRectXY(btnResetRect_, x, contentY)) {
                 AppSettings defaults;
@@ -991,8 +1232,8 @@ void SettingsWindow::HandleMouseDown(int x, int y) {
         if (item.isDisabled) return;
 
         if (item.kind == ItemKind::Toggle) {
-            bool cur = GetToggleValue(item.id);
-            SetToggleValue(item.id, !cur);
+            bool cur = GetToggleValue(item);
+            SetToggleValue(item, !cur);
             RebuildLayout();
             UpdateScrollbar();
             NotifyChanged();
@@ -1074,6 +1315,19 @@ void SettingsWindow::ApplySliderFromX(const LayoutItem& item, int mouseX) {
     }
 }
 
+void SettingsWindow::ToggleMonitorAt(int monitorIdx) {
+    if (monitorIdx < 0 || monitorIdx >= static_cast<int>(monitors_.size())) {
+        return;
+    }
+    const std::string& monId = monitors_[monitorIdx].id;
+    bool currentlyDisabled = settings_.IsMonitorDisabled(monId);
+    settings_.SetMonitorDisabled(monId, !currentlyDisabled);
+    RebuildLayout();
+    UpdateScrollbar();
+    NotifyChanged();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void SettingsWindow::NotifyChanged() {
     settings_.Clamp();
     if (callbacks_.onSettingsChanged) {
@@ -1081,16 +1335,22 @@ void SettingsWindow::NotifyChanged() {
     }
 }
 
-bool SettingsWindow::GetToggleValue(int id) const {
-    switch (id) {
+bool SettingsWindow::GetToggleValue(const LayoutItem& item) const {
+    switch (item.id) {
         case kIdEnabled: return settings_.enabled;
         case kIdEnableLeftEdge: return settings_.enableLeftEdge;
         case kIdEnableRightEdge: return settings_.enableRightEdge;
+        case kIdMonitorToggle:
+            if (item.monitorIndex >= 0 && item.monitorIndex < static_cast<int>(monitors_.size())) {
+                return !settings_.IsMonitorDisabled(monitors_[item.monitorIndex].id);
+            }
+            return true;
         case kIdTouchpadEnabled: return settings_.touchpadEnabled;
         case kIdUseSeparateTouchpadDwell: return settings_.useSeparateTouchpadDwell;
         case kIdTouchpadEdgePush: return settings_.touchpadEdgePushEnabled;
         case kIdTouchpadSwipeGesture: return settings_.touchpadSwipeGestureEnabled;
         case kIdInvertTouchpadDirection: return settings_.invertTouchpadDirection;
+        case kIdAllowSwitchOverRdp: return settings_.allowSwitchOverRemoteDesktop;
         case kIdShowEdgeIndicator: return settings_.showEdgeIndicator;
         case kIdPauseWhenButtonDown: return settings_.pauseWhenMouseButtonDown;
         case kIdPauseInFullscreen: return settings_.pauseInFullscreenApps;
@@ -1100,16 +1360,22 @@ bool SettingsWindow::GetToggleValue(int id) const {
     }
 }
 
-void SettingsWindow::SetToggleValue(int id, bool val) {
-    switch (id) {
+void SettingsWindow::SetToggleValue(const LayoutItem& item, bool val) {
+    switch (item.id) {
         case kIdEnabled: settings_.enabled = val; break;
         case kIdEnableLeftEdge: settings_.enableLeftEdge = val; break;
         case kIdEnableRightEdge: settings_.enableRightEdge = val; break;
+        case kIdMonitorToggle:
+            if (item.monitorIndex >= 0 && item.monitorIndex < static_cast<int>(monitors_.size())) {
+                settings_.SetMonitorDisabled(monitors_[item.monitorIndex].id, !val);
+            }
+            break;
         case kIdTouchpadEnabled: settings_.touchpadEnabled = val; break;
         case kIdUseSeparateTouchpadDwell: settings_.useSeparateTouchpadDwell = val; break;
         case kIdTouchpadEdgePush: settings_.touchpadEdgePushEnabled = val; break;
         case kIdTouchpadSwipeGesture: settings_.touchpadSwipeGestureEnabled = val; break;
         case kIdInvertTouchpadDirection: settings_.invertTouchpadDirection = val; break;
+        case kIdAllowSwitchOverRdp: settings_.allowSwitchOverRemoteDesktop = val; break;
         case kIdShowEdgeIndicator: settings_.showEdgeIndicator = val; break;
         case kIdPauseWhenButtonDown: settings_.pauseWhenMouseButtonDown = val; break;
         case kIdPauseInFullscreen: settings_.pauseInFullscreenApps = val; break;

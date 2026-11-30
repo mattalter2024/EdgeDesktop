@@ -25,6 +25,7 @@ EdgeSwitchEngine::EdgeSwitchEngine() {
 void EdgeSwitchEngine::SetSettings(const AppSettings& settings) {
     settings_ = settings;
     settings_.Clamp();
+    geometry_.ApplyDisabledMonitors(settings_.disabledMonitorIds);
     if (!settings_.enabled) {
         Reset();
     }
@@ -32,6 +33,7 @@ void EdgeSwitchEngine::SetSettings(const AppSettings& settings) {
 
 void EdgeSwitchEngine::SetMonitors(std::vector<MonitorInfo> monitors) {
     geometry_.SetMonitors(std::move(monitors));
+    geometry_.ApplyDisabledMonitors(settings_.disabledMonitorIds);
     Reset();
 }
 
@@ -127,7 +129,16 @@ EngineAction EdgeSwitchEngine::OnTouchpadFrame(const TouchpadFrame& frame,
         return action;
     }
 
-    if (ctx.inFullscreenApp && settings_.pauseInFullscreenApps) {
+    // Do not switch desktops when cursor is on a monitor disabled by the user
+    if (geometry_.IsPointOnDisabledMonitor(ctx.cursorPos)) {
+        swipeTracking_ = false;
+        swipeConsumed_ = false;
+        return action;
+    }
+
+    bool blockedByFullscreen = ctx.inFullscreenApp && settings_.pauseInFullscreenApps &&
+                               !(ctx.inRemoteDesktop && settings_.allowSwitchOverRemoteDesktop);
+    if (blockedByFullscreen) {
         swipeTracking_ = false;
         swipeConsumed_ = false;
         return action;
@@ -270,8 +281,10 @@ EngineAction EdgeSwitchEngine::OnPointerTick(const PointerContext& ctx, uint64_t
         return action;
     }
 
-    // Guard: pause in fullscreen apps & games
-    if (ctx.inFullscreenApp && settings_.pauseInFullscreenApps) {
+    // Guard: pause in fullscreen apps & games (unless foreground is Remote Desktop and bypass is enabled)
+    bool blockedByFullscreen = ctx.inFullscreenApp && settings_.pauseInFullscreenApps &&
+                               !(ctx.inRemoteDesktop && settings_.allowSwitchOverRemoteDesktop);
+    if (blockedByFullscreen) {
         if (state_ == State::Dwelling) {
             state_ = State::Idle;
             activeHit_ = {};
